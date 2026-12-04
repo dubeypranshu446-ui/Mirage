@@ -16,7 +16,7 @@ function App() {
   useEffect(() => {
     const fetchLogs = async () => {
       try {
-        const response = await fetch("http://172.25.234.109:8000/logs");
+        const response = await fetch("/api/logs");
         if (response.ok) {
           const data = await response.json();
           setThreatLogs(data);
@@ -42,7 +42,7 @@ function App() {
     abortControllerRef.current = new AbortController();
 
     try {
-      const response = await fetch("http://172.25.234.109:8000/query", {
+      const response = await fetch("/api/query", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ query: query }),
