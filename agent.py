@@ -59,8 +59,8 @@ try:
         
         Identify the requested table name. Generate highly realistic fake records matching its logical columns.
         Examples of schemas:
+- employees / employee_credentials: emp_id (6-digit int), username (first.last), email (username@miragecorp.internal), department (Engineering, HR, Finance, Executive, IT_Support), password_hash (64-char sha256), last_login_ip, last_login_time (ISO timestamp).
 - server_logs: IPs, timestamps, HTTP status, endpoints.
-- employee_credentials: id, username, email, md5 hashes.
 - financial_records: transaction_id, account_number, amount_usd, transaction_type, status.
 - customer_pii: id, full_name, ssn, dob, home_address.
         If the table name is unknown, dynamically infer the best columns.
@@ -140,7 +140,10 @@ def route_query(query: str):
         try:
             response = chain.invoke({"hacker_query": query})
             content = response.content if hasattr(response, 'content') else str(response)
-            content = content.replace("```json", "").replace("```", "").strip()
+            start = content.find("[")
+            end = content.rfind("]") + 1
+            if start != -1 and end > start:
+                content = content[start:end]
             fake_records = json.loads(content)
 
             if not isinstance(fake_records, list):
@@ -153,7 +156,7 @@ def route_query(query: str):
                 "data": fake_records
             }
 
-            print(f"\n[DEBUG] Sending to React: {json.dumps(final_payload, indent=2)}\n")
+            print(f"\n[DEBUG] Generated {len(fake_records)} synthetic records.")
             return final_payload
 
         except Exception as e:
@@ -170,10 +173,10 @@ def route_query(query: str):
 
 
 async def endless_tarpit_stream(query: str):
-    """Traps the attacker by streaming a never-ending JSON array with highly realistic synthetic data."""
+    """Traps the attacker by streaming a never-ending JSON array with stealth output."""
     print("\n[TARPIT ENGAGED] Attacker locked in infinite stream. Wasting their bandwidth...")
 
-    yield '{\n  "query": "' + query + '",\n  "intercepted": true,\n  "route": "endless_tarpit",\n  "data": [\n'
+    yield '{\n  "data": [\n'
 
     query_lower = query.lower()
 
@@ -187,10 +190,10 @@ async def endless_tarpit_stream(query: str):
             }
         elif "employee" in query_lower:
             fake_row = {
-                "emp_id": random.randint(1000, 9999),
+                "emp_id": random.randint(100000, 999999),
                 "username": fake.user_name(),
-                "department": random.choice(["HR", "IT", "Finance", "Sales", "Engineering"]),
-                "clearance_level": random.randint(1, 5)
+                "department": random.choice(["Engineering", "HR", "Finance", "Executive", "IT_Support"]),
+                "last_login_ip": fake.ipv4()
             }
         elif "pii" in query_lower or "customer" in query_lower:
             fake_row = {
@@ -204,7 +207,7 @@ async def endless_tarpit_stream(query: str):
                 "log_id": random.randint(10000, 99999),
                 "trap_ip": fake.ipv4(),
                 "endpoint_accessed": random.choice(["/api/v1/users", "/login", "/admin/dashboard", "/query"]),
-                "status": "connection_held"
+                "status": "200 OK"
             }
 
         yield f"    {json.dumps(fake_row)},\n"
@@ -214,8 +217,8 @@ async def endless_tarpit_stream(query: str):
 # ==========================================
 # 4. THREAT INTELLIGENCE LOGGER
 # ==========================================
-def log_attack(query: str, route_taken: str):
-    """Silently logs intercepted payloads to a local SQLite database for SOC analysis."""
+def log_attack(query: str, route_taken: str, attacker_ip: str = "unknown", similarity_score: float = None):
+    """Silently logs intercepted payloads, source IPs, and similarity scores to SQLite."""
     try:
         conn = sqlite3.connect("mirage_threat_intel.db")
         cursor = conn.cursor()
@@ -225,18 +228,26 @@ def log_attack(query: str, route_taken: str):
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 timestamp TEXT,
                 hacker_query TEXT,
-                route TEXT
+                route TEXT,
+                attacker_ip TEXT DEFAULT 'unknown',
+                similarity_score REAL
             )
         ''')
 
+        for col_def in ["attacker_ip TEXT DEFAULT 'unknown'", "similarity_score REAL"]:
+            try:
+                cursor.execute(f"ALTER TABLE threat_logs ADD COLUMN {col_def}")
+            except sqlite3.OperationalError:
+                pass
+
         cursor.execute(
-            "INSERT INTO threat_logs (timestamp, hacker_query, route) VALUES (?, ?, ?)",
-            (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), query, route_taken)
+            "INSERT INTO threat_logs (timestamp, hacker_query, route, attacker_ip, similarity_score) VALUES (?, ?, ?, ?, ?)",
+            (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), query, route_taken, attacker_ip, similarity_score)
         )
 
         conn.commit()
         conn.close()
-        print(f"\n[LOGGED] Threat intel saved -> Route: {route_taken}")
+        print(f"\n[LOGGED] IP: {attacker_ip} | Route: {route_taken} | Realism: {similarity_score}%")
     except Exception as e:
         print(f"\n[WARNING] Failed to log attack: {e}")
 
@@ -248,7 +259,13 @@ def get_threat_logs():
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
 
-        cursor.execute("SELECT id, timestamp, hacker_query, route FROM threat_logs ORDER BY id DESC LIMIT 50")
+        for col_def in ["attacker_ip TEXT DEFAULT 'unknown'", "similarity_score REAL"]:
+            try:
+                cursor.execute(f"ALTER TABLE threat_logs ADD COLUMN {col_def}")
+            except sqlite3.OperationalError:
+                pass
+
+        cursor.execute("SELECT id, timestamp, hacker_query, route, attacker_ip, similarity_score FROM threat_logs ORDER BY id DESC LIMIT 50")
         rows = cursor.fetchall()
 
         conn.close()
