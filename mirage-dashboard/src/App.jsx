@@ -1,15 +1,12 @@
 import React, { useState, useRef, useEffect } from 'react';
 
-
-
-
 function App() {
   const [query, setQuery] = useState("");
   const [classification, setClassification] = useState("Monitoring incoming query stream...");
   const [decoyData, setDecoyData] = useState("Decoy generator idle.");
   const [isStreaming, setIsStreaming] = useState(false);
   const [threatLogs, setThreatLogs] = useState([]);
-  
+
   const abortControllerRef = useRef(null);
 
   // Poll the backend for new threat logs every 3 seconds
@@ -25,7 +22,7 @@ function App() {
         console.error("Failed to fetch threat logs.");
       }
     };
-    
+
     fetchLogs();
     const intervalId = setInterval(fetchLogs, 3000);
     return () => clearInterval(intervalId);
@@ -57,7 +54,7 @@ function App() {
 
       while (true) {
         const { done, value } = await reader.read();
-        if (done) break; 
+        if (done) break;
         const chunk = decoder.decode(value, { stream: true });
         setDecoyData((prev) => prev + chunk);
       }
@@ -81,15 +78,15 @@ function App() {
     }
   };
 
- const searchParams = new URLSearchParams(window.location.search);
+  const searchParams = new URLSearchParams(window.location.search);
   const viewMode = searchParams.get("view"); // can be "attacker", "soc", or null (shows all)
 
- return (
+  return (
     <div className="flex flex-col h-screen bg-gray-900 text-white font-sans overflow-hidden">
-      
+
       {/* TOP HALF: ATTACK & DEFENSE PANELS */}
       <div className={`flex ${viewMode === 'soc' ? 'h-1/2' : (viewMode === 'attacker' ? 'h-full' : 'h-3/5')} border-b border-gray-700`}>
-        
+
         {/* ATTACKER TERMINAL */}
         {viewMode !== 'soc' && (
           <div className={`${viewMode === 'attacker' ? 'w-full' : 'w-1/2'} flex flex-col border-r border-gray-700 bg-black p-6`}>
@@ -97,8 +94,8 @@ function App() {
             <div className="flex-grow border border-gray-800 bg-gray-950 p-4 rounded-md font-mono text-sm text-green-400 overflow-y-auto shadow-inner flex flex-col">
               <div className="flex-grow overflow-y-auto whitespace-pre-wrap">
                 <p className="opacity-50">root@mirage-target:~# System ready.</p>
-                
-                {/* NEW: Displaying the synthetic data to deceive the hacker */}
+
+                {/* Displaying the synthetic data to deceive the hacker */}
                 {decoyData !== "Decoy generator idle." && decoyData !== "Establishing connection..." && (
                   <div className="mt-4">
                     <p className="text-yellow-500 mb-2">Executing query...</p>
@@ -109,14 +106,14 @@ function App() {
               </div>
               <form onSubmit={handleAttack} className="mt-4 flex items-center gap-2">
                 <span className="text-red-500 font-bold">root@mirage:~#</span>
-                <input 
-                  type="text" 
+                <input
+                  type="text"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   className="flex-grow bg-transparent border-none outline-none text-green-400 font-mono"
                   placeholder="Enter SQL injection payload..."
                   autoFocus
-                  disabled={isStreaming} 
+                  disabled={isStreaming}
                 />
                 <button type="submit" className="hidden">Send</button>
               </form>
@@ -130,7 +127,7 @@ function App() {
             <div className="flex justify-between items-center mb-4">
               <h2 className="text-blue-400 font-bold text-xl tracking-widest">/// SOC TELEMETRY</h2>
               {isStreaming && (
-                <button 
+                <button
                   onClick={handleKillConnection}
                   className="bg-red-600 hover:bg-red-700 text-white font-bold py-1 px-4 rounded text-sm tracking-wider shadow-lg border border-red-500 transition-all animate-pulse"
                 >
@@ -164,6 +161,8 @@ function App() {
                   <th className="p-3">TIMESTAMP</th>
                   <th className="p-3">INTERCEPTED PAYLOAD</th>
                   <th className="p-3">DEFENSE ROUTE</th>
+                  <th className="p-3">SOURCE IP</th>
+                  <th className="p-3">REALISM SCORE</th>
                 </tr>
               </thead>
               <tbody>
@@ -173,6 +172,12 @@ function App() {
                     <td className="p-3 text-gray-400">{log.timestamp}</td>
                     <td className="p-3 text-red-400">{log.hacker_query}</td>
                     <td className="p-3 text-blue-400">{log.route}</td>
+                    <td className="p-3 text-yellow-400">{log.attacker_ip || "unknown"}</td>
+                    <td className="p-3 text-green-400">
+                      {log.similarity_score != null
+                        ? `${(log.similarity_score <= 1 ? log.similarity_score * 100 : log.similarity_score).toFixed(1)}%`
+                        : "N/A"}
+                    </td>
                   </tr>
                 ))}
               </tbody>
