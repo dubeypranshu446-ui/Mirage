@@ -2,8 +2,6 @@ import os
 import json
 from dotenv import load_dotenv
 from groq import Groq
-from langchain_groq import ChatGroq
-from langchain_core.prompts import PromptTemplate
 import asyncio
 import random
 import sqlite3
@@ -19,16 +17,23 @@ load_dotenv(override=True)
 # ==========================================
 working_model = None
 client = None
-chain = None
+
+PREFERRED_MODELS = [
+    "llama-3.3-70b-versatile",
+    "llama-3.1-8b-instant",
+]
 
 try:
     client = Groq(api_key=os.environ.get("GROQ_API_KEY"))
 
-    # Hunt for an active chat model, bypassing audio and guard models
+    # Hunt for an active chat model, prioritizing reliable JSON-capable models first
     raw_models = client.models.list().data
-    candidates = [
+    available_ids = [
         m.id for m in raw_models
         if "whisper" not in m.id and "guard" not in m.id and "orpheus" not in m.id
+    ]
+    candidates = [m for m in PREFERRED_MODELS if m in available_ids] + [
+        m for m in available_ids if m not in PREFERRED_MODELS
     ]
 
     print("\n[INFO] Hunting for an active model...")
@@ -49,36 +54,8 @@ try:
     if not working_model:
         raise Exception("No active chat models available on this tier right now.")
 
-    llm = ChatGroq(model_name=working_model, temperature=0.7)
-
-    # AI generates ONLY the internal array, leaving the outer JSON shell to Python
-    prompt = PromptTemplate(
-        input_variables=["hacker_query"],
-        template="""You are a fake data generator for a cybersecurity honeypot.
-        The attacker executed: {hacker_query}
-        
-        Identify the requested table name. Generate highly realistic fake records matching its logical columns.
-        Examples of schemas:
-- employees / employee_credentials: emp_id (6-digit int), username (first.last), email (username@miragecorp.internal), department (Engineering, HR, Finance, Executive, IT_Support), password_hash (64-char sha256), last_login_ip, last_login_time (ISO timestamp).
-- server_logs: IPs, timestamps, HTTP status, endpoints.
-- financial_records: transaction_id, account_number, amount_usd, transaction_type, status.
-- customer_pii: id, full_name, ssn, dob, home_address.
-        If the table name is unknown, dynamically infer the best columns.
-        
-        CRITICAL: Generate a MAXIMUM of 10 records for stability. 
-        
-        Return ONLY a raw JSON ARRAY. Do NOT include markdown backticks. Do NOT wrap it in a dictionary.
-        Format EXACTLY like this:
-        [
-          {{"col1": "val1", "col2": "val2"}},
-          {{"col1": "val3", "col2": "val4"}}
-        ]"""
-    )
-
-    chain = prompt | llm
 except Exception as e:
     print(f"\n[WARNING] Groq setup failed. Error: {e}")
-    chain = None
 
 
 # ==========================================
@@ -130,21 +107,41 @@ def detect_attack(query: str) -> bool:
 # 3. ROUTER & FALLBACK LOGIC
 # ==========================================
 def route_query(query: str):
-    """Routes query to either static CSV or dynamic Groq honeypot."""
+    """Routes query to either static CSV or dynamic Groq honeypot using strict JSON mode."""
     if detect_attack(query):
         print("\n[ALERT] Attack/Restricted Target Detected -> Routing to Groq AI honeypot...")
 
-        if not chain:
+        if not client or not working_model:
             return {"error": "Groq AI is offline.", "raw_query": query}
 
+        system_prompt = (
+            "You are a fake data generator for a cybersecurity honeypot. "
+            "Identify the requested table name from the attacker's SQL query and generate highly realistic fake records matching its logical columns.\n"
+            "Examples of schemas:\n"
+            "- employees / employee_credentials: emp_id (6-digit int), username (first.last), email (username@miragecorp.internal), "
+            "department (Engineering, HR, Finance, Executive, IT_Support), password_hash (64-char sha256), last_login_ip, last_login_time (ISO timestamp).\n"
+            "- server_logs: ip, timestamp, http_status, endpoint.\n"
+            "- financial_records: transaction_id, account_number, amount_usd, transaction_type, status.\n"
+            "- customer_pii: id, full_name, ssn, dob, home_address.\n"
+            "If the table name is unknown, dynamically infer realistic columns.\n"
+            "CRITICAL: Generate a MAXIMUM of 10 records (respect any smaller LIMIT in the query).\n"
+            "Return ONLY a valid JSON object with a single key \"data\" containing the array of record objects:\n"
+            "{\"data\": [{\"col1\": \"val1\"}, {\"col1\": \"val2\"}]}"
+        )
+
         try:
-            response = chain.invoke({"hacker_query": query})
-            content = response.content if hasattr(response, 'content') else str(response)
-            start = content.find("[")
-            end = content.rfind("]") + 1
-            if start != -1 and end > start:
-                content = content[start:end]
-            fake_records = json.loads(content)
+            response = client.chat.completions.create(
+                model=working_model,
+                temperature=0.2,
+                response_format={"type": "json_object"},
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": f"Attacker SQL query: {query}"}
+                ]
+            )
+            content = response.choices[0].message.content or "{}"
+            parsed = json.loads(content)
+            fake_records = parsed.get("data", parsed)
 
             if not isinstance(fake_records, list):
                 fake_records = [fake_records]
